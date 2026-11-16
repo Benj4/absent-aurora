@@ -16,7 +16,7 @@ Absent Aurora is a time-series data platform for submitting, reviewing, and visu
 - Astro, React, TypeScript, Tailwind CSS, and DaisyUI versions are specified in `package.json`.
 - Supabase Auth and PostgreSQL.
 - Vitest for Supabase integration tests.
-- Cloudflare Workers Static Assets configuration for production from `master`; cutover is pending. GitHub Pages remains active from `staging` until Cloudflare validation. See [deployment and rollback](docs/deployment.md).
+- Cloudflare Workers Static Assets deployment from `master`, with a legacy GitHub Pages workflow from `staging`. See [deployment and rollback](docs/deployment.md).
 
 ## Local setup
 
@@ -57,13 +57,11 @@ Run `pnpm run supabase:clean` to delete local application records without restar
 
 Cloudflare builds use root routes. The explicit `DEPLOY_TARGET=github-pages` rollback build includes the repository base path. `GITHUB_ACTIONS` alone never changes routing.
 
-## Cloudflare migration (ZEH-21)
+## Cloudflare deployment
 
-Candidate URL: https://absent-aurora.bdiazcaballero.workers.dev (not deployed or verified yet).
-The account and its `bdiazcaballero.workers.dev` subdomain were confirmed through `cf`.
-Production remains https://benj4.github.io/absent-aurora/ until cutover is verified.
+Production URL: https://absent-aurora.bdiazcaballero.workers.dev.
 
-`pnpm run build:cloudflare` runs checks, builds Astro, and packages `dist` as assets-only Cloudflare Build Output. `pnpm run deploy:dry-run` also validates that output with `cf` without uploading it. `pnpm run deploy` is reserved for the Workers Builds `master` trigger and rejects other branches and stale commits. Configure the connected build as documented in [deployment and rollback](docs/deployment.md); repository files alone do not enable automatic deployment.
+`pnpm run build:cloudflare` runs checks, builds Astro, and packages `dist` as assets-only Cloudflare Build Output. `pnpm run deploy:dry-run` also validates that output with `cf` without uploading it. `pnpm run deploy` is reserved for the Workers Builds `master` trigger and rejects other branches and stale commits. It applies pending production Supabase migrations before publishing assets; configure the `SUPABASE_ACCESS_TOKEN` build secret first. Configure the connected build as documented in [deployment and rollback](docs/deployment.md); repository files alone do not enable automatic deployment.
 
 Create a migration with `pnpm run supabase:migration:new <name>`.
 
@@ -98,8 +96,11 @@ The suite creates unique users for each run and deletes only posts owned by thos
 - [Domain and component map](docs/components.md)
 - [Development conventions](docs/conventions.md)
 - [Database guide](docs/database-schema.md)
+- [Generated application schema](database/schema.sql)
 
 ### Database migrations
+
+Consult `database/schema.sql` for the consolidated application tables, views, functions, triggers, RLS policies and grants. It is generated reference SQL; migrations remain the deployment mechanism. Refresh it after applying schema changes with `pnpm run generate:schema` for the local database or `pnpm run generate:schema --remote=yrffsentjvbkoycyxbdb` for production. The export reads schema only and requires Docker and CLI access to the source database. Review and commit the result. See the [database guide](docs/database-schema.md) for scope and table purposes.
 
 Use the Supabase CLI dependency with `pnpm exec supabase` (or `supabase` when installed on PATH). Docker must be running and accessible to your user. After joining the Docker group, log out and back in to refresh group membership.
 

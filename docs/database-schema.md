@@ -4,12 +4,18 @@
 
 This guide describes the data model and how to work with it safely in the app.
 
+Use [`database/schema.sql`](../database/schema.sql) for the consolidated application schema: tables, columns, constraints, indexes, views, functions, triggers, RLS policies, grants and default privileges. It includes application-owned schemas such as `public` and `private`. This guide explains what the tables store and the business rules agents must preserve.
+
+The snapshot is generated from a database with the official Supabase CLI. Do not edit it manually or execute it as an incremental update. `supabase/migrations/` remains the source of versioned changes and the deployment mechanism. This is not a declarative-schema workflow.
+
+The export contains no row data, users, credentials or Storage files. Supabase-managed service internals and cluster role definitions are outside its scope; it assumes a Supabase environment with its standard roles and managed schemas. It is not a complete project backup. Recreate a development environment through the migrations and `supabase/config.toml`.
+
 Analysis presentation settings are stored in `analysis.chart_settings` (JSON object):
 `indicatorColors` maps indicator IDs to stable hex colors, and `indexZeroIndicatorId`
 selects the indicator compared across periods. Empty legacy settings use deterministic
 client defaults. The atomic save RPC writes these settings; published-content protection
-and version copying include them. Apply `20261106000000_analysis_chart_settings.sql`
-before deploying the corresponding client. This migration changes no access policies.
+and version copying include them. The database requires a JSON object, but does not
+validate its individual keys, indicator membership or color values.
 
 Core rules:
 - Data submissions are immutable
@@ -31,7 +37,7 @@ Key fields:
 - `url`: optional source URL
 - `frequency`: `monthly`, `annual`, or `quarterly`
 - `status`: `pending`, `approved`, `rejected`, or `disabled`
-- `notes`: optional reviewer or author notes
+- `notes`: optional submission notes, immutable with the rest of the content; review notes belong in `serie_validations.validation_notes`
 - `submitted_at`, `created_at`, `updated_at`: lifecycle timestamps
 
 Business constraint:
@@ -50,6 +56,8 @@ Format rules:
 - Annual series use `YYYY` at the input boundary and are stored as a SQL date on January 1.
 - Monthly and quarterly series use `YYYY-MM-DD`
 
+These frequency conventions are application rules. `serie_posts.frequency` has no enum/check constraint, and `serie_data.date` is a SQL date without a frequency-specific constraint. `create_series_with_points` converts any four-digit year input to January 1; it does not check that the post frequency is annual. Values use `numeric(20,6)`.
+
 Relationship:
 - One post has many data points.
 
@@ -66,11 +74,14 @@ Key fields:
 
 Constraint:
 - A user can validate the same post only once.
-- After the pending-review visibility migration, authenticated editors and administrators can read pending reviews before voting. Other authenticated users can read them only after submitting their own review. Non-pending reviews remain readable by authenticated users. The private lookup avoids recursive RLS; the summary view uses invoker permissions to respect review visibility.
+- Authenticated editors and administrators can read pending reviews before voting. Other authenticated users can read their own reviews and, after submitting one, other reviews of that series. Non-pending reviews remain readable by authenticated users. The private lookup avoids recursive RLS; the summary view uses invoker permissions to respect review visibility. Anonymous users cannot read validation rows.
 
 ---
 
 ## Derived Views
+
+### approved_series_view
+Purpose: exposes observation rows joined to their post metadata, filtered to posts with status `approved`. It returns `post_id`, `indicator_id`, `data_source`, `frequency`, `date` and `value` for charting.
 
 ### duplicate_data_detector
 Purpose: highlights duplicated indicator/source/date/value points across posts.
@@ -86,18 +97,27 @@ Usage:
 - Show approval/rejection totals
 - Build validation dashboards and review queues
 
+`validation_summary` uses `security_invoker = true`: its totals and reviewer arrays include only the validation rows visible to the caller. Anonymous callers lack SELECT access to `serie_validations`, so this view is not an anonymous summary endpoint. `approved_series_view` and `duplicate_data_detector` use the default owner permissions rather than invoker permissions; the latter excludes `disabled` posts but includes other statuses.
+
 ---
 
-## Analysis Domain Definitions
+## Application Role Assignments
 
-These tables store the `AnalysisState` from the analysis form.
+
+### user_roles
+
+Purpose: stores application role assignments for Auth users. Its trigger synchronizes assignments into `app_metadata.role`; application authorization reads the current session JWT, not this table. Only administrators may manage assignments through the protected policies. Issued tokens must be refreshed before role changes affect authorization.
+
+`user_id` is the primary key and references `auth.users` with cascading deletion, so each user has at most one assignment row. `role` accepts `admin`, `editor` or `user`. Administrators can read assignments, but cannot insert, update or delete their own assignment through browser policies. Updates are granted only on the `role` column. The `on_user_role_change` trigger sets the metadata role on insertion/update and removes only that key on deletion, preserving other metadata.
+
+## Analysis and Event Domain Definitions
+
+Analysis tables store the `AnalysisState` from the analysis form; macro events are shared records referenced by analyses.
 
 ### analysis
 Root analysis record.
 
 Only the creator or an administrator may delete an analysis, and only while it is a draft. PostgreSQL checks the administrator role in the authenticated JWT's `app_metadata.role`; role changes take effect when the token is refreshed. Dependent analysis configuration rows are removed by cascading foreign keys. Browser roles cannot truncate analyses.
-
-The `on_user_role_change` trigger synchronizes role assignments with Auth metadata. Inserting or updating a `user_roles` row sets `app_metadata.role`; deleting it removes only the `role` key, preserving other metadata. Already issued JWTs retain their claims until refreshed or expired.
 
 Maps:
 - `titulo` -> `title`
@@ -112,18 +132,26 @@ The schema does not record an analysis-level invalidation timestamp. Reference s
 
 Published configuration and version links are immutable. RLS permits authors to change configuration rows only while their analysis is a draft; published analyses may still change visibility without changing their content.
 
-The analysis visibility migration restricts draft and hidden roots and their configuration to their author; public analyses are readable by everyone. This applies after the migration is deployed. Administrators do not gain read access to another author's private analysis through this policy.
+Draft and hidden roots and their configuration are readable only by their author; public analyses are readable by everyone. Administrators do not gain read access to another author's private analysis through this policy. The root UPDATE/DELETE policies include an administrator condition, but do not bypass SELECT visibility or the immutability trigger.
+
+`status` accepts `draft`, `public` and `hidden`; `alignment_mode` accepts `indice_cero` and `calendario`. Once an analysis leaves `draft`, it cannot return to draft. Ownership and predecessor links cannot be changed, even while it is a draft.
 
 ### analysis_indicators
 Stores selected indicators for an analysis, preserving UI order.
 
+The primary key is `(analysis_id, indicator_id)`. Indicator IDs are catalog codes, not foreign keys to a database indicator table.
+
 ### analysis_periods
 Stores configured periods (`name`, start/end dates, color, order).
+
+The client supplies the period UUID. PostgreSQL requires `end_date >= start_date` and a six-digit hex color (`#RRGGBB`).
 
 ### analysis_source_selections
 Stores the post used for every displayed `(indicator, date)` point, including points with only one available source. Saved analyses load only these references, so later catalog additions do not add or replace points. Older analyses may contain only explicit conflict choices and cannot reconstruct missing original references from this table. The reader loads recorded posts regardless of their current status and flags points from posts that are no longer approved. Missing references and retrieval failures are reported as unknown, not as confirmed invalidation.
 
 An explicit source selection must not fall back to another post if unavailable. Saving is blocked when an active selected reference or event cannot be recovered. `data_source` is immutable text on a series, not an independent source record with its own lifecycle. Only approved series and valid events are usable; all other defined states invalidate their use independently of analysis visibility.
+
+These capture and validity requirements are application rules. The database primary key is `(analysis_id, indicator_id, date)`, and the foreign key guarantees that `post_id` exists. It does not verify that the post is approved, matches the selected indicator, or contains an observation for the selected date. `save_analysis` persists the supplied references without performing those checks.
 
 Sources have no independent status by domain definition. Validity is evaluated per referenced series; invalidating a series does not affect other series with the same source name. Source-related warnings identify the source of the affected series, not a separate source lifecycle.
 
@@ -138,15 +166,21 @@ Any authenticated user, including an account without an application role, can cr
 `corrects_event_id` optionally references the immediate event being corrected. Creation records this link atomically with the new event; corrections can themselves be corrected and an event can have several corrections. The predecessor must already exist, identity and correction links cannot be updated, and the foreign key prevents deleting an event with corrections. Creating a correction does not change the predecessor's validity or replace references in saved analyses. Existing rows retain a null link because historical correction provenance was not recorded and cannot be inferred from matching content.
 
 
-The catalog uses the read-only, security-invoker RPCs from `20261112230749_macro_event_catalog_filters.sql`; apply this migration before deploying the paginated catalog client. `search_macro_events` combines status, topic, normalized geography and inclusive date overlap, returning at most 20 event rows and a `has_more` flag. A bounded 21-row internal lookahead avoids an exact total count. Ordering and the cursor use `(start_date DESC, id DESC)` with a matching composite index. A null end date means a point event on its start date. Lower and upper date bounds are independently optional; a specific date passes the same value as both bounds.
+`topic` uses the `macro_event_topic` enum: `politics`, `economy`, `nature`, `health` or `social`. `source_url` is required text, but the database does not validate its URL format. Dates are SQL dates; there is no table constraint requiring `end_date >= start_date`.
+
+The catalog uses read-only, security-invoker RPCs. `search_macro_events` combines status, topic, normalized geography and inclusive date overlap, returning at most 20 event rows and a `has_more` flag. A bounded 21-row internal lookahead avoids an exact total count. Ordering and the cursor use `(start_date DESC, id DESC)` with a matching composite index. A null end date means a point event on its start date. Lower and upper date bounds are independently optional; a specific date passes the same value as both bounds.
 
 `macro_event_locations` returns distinct normalized geography values across the accessible catalog, independent of result pages. Normalization collapses whitespace, trims and lowercases; stored event content remains unchanged. `macro_event_context` batches immediate predecessor names and all direct-correction counts for up to 20 event IDs. Correction lists load in pages only when opened. Linked events outside the results are fetched individually and shown separately without changing the active filters. All RPCs retain caller permissions and existing RLS. Analysis readers/editors retain their separate full-event loading path.
 
 ### analysis_macro_events
 Stores selected macro events and marker customization. Events are valid or invalid; referenced events cannot be deleted. Invalid events remain visible in saved analyses and cannot be newly selected.
 
+The primary key is `(analysis_id, macro_event_id)`. `marker_mode` accepts null or `none`, `start`, `end`, `both`; `marker_color` accepts null or `#RRGGBB`. Null uses the client default. The foreign key enforces event existence, but selecting only valid events is an application rule rather than a database constraint.
+
 ### status_change_history
 Append-only history of series and event status transitions. The transactional `change_record_status` function checks the JWT role, enforces the reason rules below and records the old and new state, actor and time. No-op requests create no history. Administrators and editors can change status; only administrators can delete series or events, and references prevent deletion. Series and their observations are created atomically by `create_series_with_points`; browser clients cannot edit existing content or append observations later. Existing history is not backfilled.
+
+`record_type` is `series` or `event`. `record_id` is a UUID without a foreign key, so history remains after the referenced record is deleted. Browser roles have public read access and no direct write access. Append-only behavior applies to browser clients; privileged database operations can bypass that access boundary.
 
 ---
 
@@ -165,6 +199,9 @@ Append-only history of series and event status transitions. The transactional `c
 
 ### Cascading behavior
 - Removing a post also removes its data points and validations.
+- Removing an analysis cascades to its indicator, period, source-selection and event-selection rows. A referenced predecessor analysis cannot be deleted.
+- Source selections prevent deleting referenced posts; event selections and correction links prevent deleting referenced events.
+- Deleting an Auth user cascades to their analyses and role assignment. Series authors and validation actors are UUID values without Auth foreign keys in this snapshot.
 
 ---
 
@@ -194,17 +231,20 @@ Append-only history of series and event status transitions. The transactional `c
 
 ## Operational Instructions
 
-- Versioned DDL and policies: `supabase/migrations/`, captured from the linked project with `pnpm exec supabase db pull`.
-- Migration process: create SQL with `pnpm exec supabase migration new <name>`, validate locally or on a dedicated test database, and review `pnpm exec supabase db push --dry-run` before an authorized deployment.
+- Versioned DDL and policies: `supabase/migrations/`, captured from the source project with `pnpm run supabase:cli db pull --remote=<project-ref>`; review the SQL and any request to update remote migration history.
+- Migration process: create SQL with `pnpm run supabase:migration:new <name>`, validate locally or on a dedicated test database, and review `pnpm run supabase:cli db push --remote=<project-ref> --dry-run --skip-vault` before an authorized deployment.
+- Refresh the consolidated SQL after applying migrations to the source database:
+  ```bash
+  pnpm run generate:schema
+  # Or explicitly export production:
+  pnpm run generate:schema --remote=yrffsentjvbkoycyxbdb
+  ```
+  The default source is local. Remote export requires CLI authentication; Docker must be available for `pg_dump`. The generator preserves the previous snapshot if export fails. Review the diff for schema completeness and unexpected changes, then commit `database/schema.sql`. Update this guide when table purposes or business rules change.
 - Version control: commit migrations and `supabase/config.toml`; exclude credentials and `supabase/.temp/`.
 - Type generation uses the official CLI to introspect the linked database; `db pull` does not refresh application types automatically.
 - **After applying database schema changes, regenerate TypeScript types by running:**
   ```bash
-  pnpm generate:types
+  pnpm run generate:types
   ```
   This updates the generated `Database` type used by `createClient<Database>` in `src/lib/supabase.ts`. For a running local database, use `pnpm generate:types --local`. Run `pnpm check` and `pnpm build` after generation. The wrapper preserves the last generated file if the CLI fails.
 - If enabling RLS, validate with real user sessions and role-scoped tests.
-
----
-
-**Last Updated**: 2026-09-08

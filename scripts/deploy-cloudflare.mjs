@@ -10,8 +10,24 @@ const revision = JSON.parse(readFileSync('.cloudflare/output/revision.json', 'ut
 if (commit !== process.env.WORKERS_CI_COMMIT_SHA || revision.commit !== commit) {
   throw new Error('Build output does not match the Workers Builds commit');
 }
-const latest = execFileSync('git', ['ls-remote', 'origin', 'refs/heads/master'], { encoding: 'utf8' }).trim().split(/\s+/)[0];
-if (latest !== commit) throw new Error('A newer master revision exists; refusing stale deployment');
-const result = spawnSync('cf', ['deploy', '--prebuilt', '--tag', commit], { stdio: 'inherit' });
-if (result.error) throw result.error;
-process.exit(result.status ?? 1);
+function requireLatestRevision() {
+  const latest = execFileSync('git', ['ls-remote', 'origin', 'refs/heads/master'], { encoding: 'utf8' }).trim().split(/\s+/)[0];
+  if (latest !== commit) throw new Error('A newer master revision exists; refusing stale deployment');
+}
+
+function run(command, args) {
+  const result = spawnSync(command, args, { stdio: 'inherit' });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
+if (!process.env.SUPABASE_ACCESS_TOKEN?.trim()) {
+  throw new Error('Production deployment requires the SUPABASE_ACCESS_TOKEN build secret');
+}
+
+requireLatestRevision();
+console.log('Applying production database migrations before publication...');
+run('supabase', ['db', 'push', '--remote=yrffsentjvbkoycyxbdb', '--skip-vault', '--yes']);
+// A newer merge may arrive while migrations run; keep the current web version in that case.
+requireLatestRevision();
+run('cf', ['deploy', '--prebuilt', '--tag', commit]);
