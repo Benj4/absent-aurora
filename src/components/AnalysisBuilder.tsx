@@ -1,3 +1,4 @@
+import { INDICATOR_MAP } from '../lib/analysis-indicators';
 import type { FC } from 'react';
 import type { Analysis } from '../lib/supabase';
 import { useState, useCallback, useEffect } from 'react';
@@ -17,6 +18,9 @@ const AnalysisBuilder: FC<AnalysisBuilderProps> = ({ mode }) => {
   const analysisId = mode === 'edit' && typeof window !== 'undefined'
     ? new URLSearchParams(window.location.search).get('id') ?? undefined
     : undefined;
+  const requested = mode === 'new' && typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('indicador') : null;
+  const initialIndicator = requested && INDICATOR_MAP.has(requested) ? requested : undefined;
   const {
     state,
     onSetTitulo, onSetDescripcion, onSetStatus, onSetRegion, onSetModo,
@@ -30,7 +34,7 @@ const AnalysisBuilder: FC<AnalysisBuilderProps> = ({ mode }) => {
     loading, dataError, isDraftReady, rawData,
     sourceConflicts, selectedMacroEvents,
     hasData, isConfigured, displayTitle, periodsSummary, tableRows,
-  } = useAnalisisState(analysisId);
+  } = useAnalisisState(analysisId, initialIndicator);
 
   const isEditMode = Boolean(analysisId);
 

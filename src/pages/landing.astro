@@ -1,0 +1,24 @@
+---
+import HomeExploration from '../components/HomeExploration';
+import Layout from '../layouts/Layout.astro';
+import DashboardComponent from '../components/Dashboard.astro';
+import PublishedAnalysisList from '../components/PublishedAnalysisList';
+
+---
+
+<Layout title="Absent Aurora — Explorar y crear análisis">
+  <section aria-labelledby="portada" class="overflow-hidden bg-primary text-primary-content">
+    <HomeExploration client:load />
+  </section>
+
+  <div class="mx-auto max-w-6xl px-4">
+    <section aria-labelledby="publicados" class="space-y-4 border-b border-base-300 py-8">
+      <h2 id="publicados" tabindex="-1" class="text-2xl font-bold tracking-tight">Análisis publicados recientemente</h2>
+      <PublishedAnalysisList client:visible />
+    </section>
+    <section aria-labelledby="indicadores" class="py-8">
+      <h2 id="indicadores" tabindex="-1" class="text-2xl font-bold tracking-tight">Explora los indicadores por tema</h2>
+      <DashboardComponent />
+    </section>
+  </div>
+</Layout>

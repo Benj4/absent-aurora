@@ -21,7 +21,8 @@ Astro owns routing and build-time page composition. React components own interac
 
 | Domain | Routes | UI entry points | Supporting modules |
 |---|---|---|---|
-| Dashboard | `/` | `Dashboard.astro`, `IndicatorCard.tsx` | `data/indicators.json`, `lib/frequency.ts`, `lib/paths.ts` |
+| Experimental landing | `/landing` | `HomeExploration.tsx`, `PublishedAnalysisList.tsx` | `lib/analysis-indicators.ts`, `lib/paths.ts` |
+| Indicator catalog | `/` | `Dashboard.astro`, `IndicatorCard.tsx` | `data/indicators.json`, `lib/frequency.ts`, `lib/paths.ts` |
 | Authentication and navigation | `/login` | `Welcome.astro`, `LoginForm.tsx`, `Navbar.tsx`, `Breadcrumbs.tsx`, `AuthSessionBootstrap.tsx` | `lib/login.ts`, `lib/auth-session.ts`, `lib/use-auth-session.ts`, `lib/supabase.ts` |
 | Posts and validation | `/post`, `/postlist` | `PostDetail.tsx`, `PostCard.tsx`, `PostListClient.tsx`, `PostListFilters.tsx` | `lib/supabase.ts`, generated database types |
 | Indicators and series | `/indicators/[id]/data`, `/series/[frequency]/[id]` | `ApprovedSeriesLoader.tsx`, `ApprovedSeriesSelector.tsx`, `IndicatorChart.tsx`, `IndicatorPostsLoader.tsx`, `SeriesForm.tsx` | `lib/frequency.ts`, `lib/series-form-draft.ts`, `lib/url-title.ts` |
@@ -41,7 +42,8 @@ Paths in the table are relative to `src/` unless they begin with `/`.
 ### Application shell
 
 - `src/layouts/Layout.astro`: global document shell, styles, and navigation.
-- `src/pages/index.astro`: dashboard route.
+- `src/pages/index.astro`: indicator catalog.
+- `src/pages/landing.astro`: experimental landing page with reader and analyst entry points, recent public analyses, and the indicator catalog. Each landing page simulation links to public analyses through their saved indicator IDs, the matching series, and the new editor with a validated indicator preset. Preset drafts are stored separately by indicator to preserve the general draft.
 - `src/pages/login.astro`: authentication route.
 - `src/components/LoginForm.tsx`: login-first authentication with signup fallback, recovery email requests, and password updates. Supabase intentionally does not distinguish missing accounts from incorrect passwords; only `invalid_credentials` triggers the signup fallback. Recovery and confirmation redirects respect the deployment base path. Add the deployed `/login` URL (including its `?recovery=1` variant) to Supabase Auth's allowed redirect URLs. `Welcome.astro` preserves the recovery hash marker before the shared client consumes it.
 - `src/components/Navbar.tsx`: desktop and mobile navigation, including the public events catalog.

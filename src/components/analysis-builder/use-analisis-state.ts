@@ -21,7 +21,8 @@ import {
 
 export type MacroMarkerMode = MarkerMode;
 
-export function useAnalisisState(analysisId?: string) {
+export function useAnalisisState(analysisId?: string, initialIndicator?: string) {
+  const draftKey = initialIndicator ? `${ANALISIS_DRAFT_KEY}:${initialIndicator}` : ANALISIS_DRAFT_KEY;
   const initial = makeInitialState();
 
   const [titulo, setTitulo] = useState(initial.titulo);
@@ -88,25 +89,26 @@ export function useAnalisisState(analysisId?: string) {
 
     let restored: AnalisisState | null = null;
     try {
-      const localRaw = window.localStorage.getItem(ANALISIS_DRAFT_KEY);
+      const localRaw = window.localStorage.getItem(draftKey);
       if (localRaw) restored = sanitizeState(JSON.parse(localRaw));
     } catch {
       // Ignore malformed state.
     }
     if (restored) loadState(restored);
+    else if (initialIndicator) setIndicadores([initialIndicator]);
     setIsDraftReady(true);
-  }, [loadState, analysisId]);
+  }, [loadState, analysisId, draftKey, initialIndicator]);
 
   useEffect(() => {
     // Edit mode: don't persist to localStorage
     if (analysisId) return;
     if (!isDraftReady) return;
     try {
-      window.localStorage.setItem(ANALISIS_DRAFT_KEY, JSON.stringify(state));
+      window.localStorage.setItem(draftKey, JSON.stringify(state));
     } catch {
       // Ignore quota/private-mode errors.
     }
-  }, [state, isDraftReady, analysisId]);
+  }, [state, isDraftReady, analysisId, draftKey]);
 
   // ── State mutations ────────────────────────────────────────────────────────
 
@@ -158,8 +160,8 @@ export function useAnalisisState(analysisId?: string) {
     if (!window.confirm('¿Estás seguro de que quieres reiniciar el formulario? Se perderán los cambios no guardados.')) return;
     loadState(makeInitialState());
     setRawData([]);
-    try { window.localStorage.removeItem(ANALISIS_DRAFT_KEY); } catch { /* ignore */ }
-  }, [loadState]);
+    try { window.localStorage.removeItem(draftKey); } catch { /* ignore */ }
+  }, [loadState, draftKey]);
 
   // ── Macro events ───────────────────────────────────────────────────────────
 
